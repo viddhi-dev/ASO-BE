@@ -1,0 +1,84 @@
+[project]
+name = "aso-toolkit-backend"
+version = "0.1.0"
+description = "FastAPI backend for the ASO Toolkit (keyword density + screenshot OCR)."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.7",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "alembic>=1.14",
+    "redis>=5.2",
+    "arq>=0.26",
+    "httpx>=0.28",
+    "boto3>=1.35",
+    "stopwordsiso>=0.7.1,<1",
+    "simplemma>=1.2.0,<2",
+    "regex>=2024.11.6",
+    "google-play-scraper>=1.2.7",
+    "python-multipart>=0.0.34",
+    "pillow>=13.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "httpx2>=2.16",  # Starlette TestClient transport (plain httpx is deprecated there)
+    "ruff>=0.8",
+    "aiosqlite>=0.22.1",
+]
+ocr = [
+    "onnxruntime>=1.32,<2",
+    "opencv-python-headless>=5.1,<6",
+    "rapidocr[rtl]>=3.10,<4",
+]
+
+[tool.uv]
+# Application, not a library: install dependencies only, never build/install the project itself.
+package = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["."]
+
+[tool.ruff.lint]
+select = [
+    "E",     # pycodestyle errors
+    "W",     # pycodestyle warnings
+    "F",     # pyflakes
+    "I",     # isort
+    "N",     # pep8-naming
+    "UP",    # pyupgrade
+    "B",     # bugbear
+    "C4",    # comprehensions
+    "SIM",   # simplify
+    "RET",   # return statements
+    "PT",    # pytest style
+    "S",     # bandit (security)
+    "ASYNC", # async pitfalls
+    "FAST",  # FastAPI
+    "RUF",   # ruff-specific
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+# ./alembic (migrations dir) would otherwise make ruff treat the alembic library as first-party.
+known-third-party = ["alembic"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra --strict-markers"
+markers = [
+    "ocr: needs the real OCR engine (uv group \"ocr\", worker image only); run with: docker compose exec worker pytest -q -m ocr",
+]

@@ -1,0 +1,216 @@
+# ASO Toolkit - local development stack.
+#
+#   docker compose up -d --build              postgres, redis, minio, minio-init, api, worker
+#   docker compose --profile web up -d        + Next.js dev server in Docker (normally run with `pnpm dev`)
+#
+# Every value has a DEV-ONLY default, so the stack also starts without a .env file.
+# Host ports avoid ones already used on the dev machine (3000/4000/5433/6379/8000/9000/9001).
+# Every port is published on 127.0.0.1 only: the DEV-ONLY passwords (and password-less Redis, whose arq
+# jobs are pickled) must never be reachable from the LAN. Container-to-container traffic is unaffected.
+
+name: aso-toolkit
+
+x-backend: &backend
+  build:
+    context: ./backend
+    target: dev
+  image: aso-toolkit/backend:dev
+  # tini as PID 1, signalling the whole process group (TINI_KILL_PROCESS_GROUP below), so
+  # `docker compose stop` is clean even if uvicorn's reloader dies and blocks on its server child.
+  init: true
+  environment: &backend-env
+    TINI_KILL_PROCESS_GROUP: "1"
+    APP_ENV: ${APP_ENV:-development}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    APP_VERSION: ${APP_VERSION:-0.1.0}
+    DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://aso:aso_dev_password@postgres:5432/aso}
+    REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+    S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+    S3_ACCESS_KEY: ${S3_ACCESS_KEY:-aso_minio}
+    S3_SECRET_KEY: ${S3_SECRET_KEY:-aso_minio_dev_password}
+    S3_BUCKET: ${S3_BUCKET:-aso-screenshots}
+    S3_REGION: ${S3_REGION:-us-east-1}
+    CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3100}
+    AI_PROVIDER: ${AI_PROVIDER:-gemini}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    RATE_LIMIT_ANALYZE_PER_MIN: ${RATE_LIMIT_ANALYZE_PER_MIN:-60}
+    # Tool 2 limits. Code defaults are the production values (search 30/min, resolve 30/min, uploads 60/h,
+    # OCR jobs 10/h, job status 600/min). Local dev raises uploads and jobs: every local client shares one
+    # bucket (the Docker gateway IP), so testing would otherwise block the page for up to an hour.
+    RATE_LIMIT_APPS_SEARCH_PER_MIN: ${RATE_LIMIT_APPS_SEARCH_PER_MIN:-30}
+    RATE_LIMIT_APPS_RESOLVE_PER_MIN: ${RATE_LIMIT_APPS_RESOLVE_PER_MIN:-30}
+    RATE_LIMIT_UPLOADS_PER_HOUR: ${RATE_LIMIT_UPLOADS_PER_HOUR:-600}
+    RATE_LIMIT_OCR_JOBS_PER_HOUR: ${RATE_LIMIT_OCR_JOBS_PER_HOUR:-100}
+    RATE_LIMIT_JOB_STATUS_PER_MIN: ${RATE_LIMIT_JOB_STATUS_PER_MIN:-600}
+    # Tool 1 app audit and competitor compare (production 20/h each), raised locally like the Tool 2 limits.
+    RATE_LIMIT_APP_AUDIT_PER_HOUR: ${RATE_LIMIT_APP_AUDIT_PER_HOUR:-200}
+    RATE_LIMIT_COMPARE_PER_HOUR: ${RATE_LIMIT_COMPARE_PER_HOUR:-200}
+    # Screenshot jobs queued or running at once (all clients); above it: 503 QUEUE_BUSY.
+    MAX_QUEUED_SCREENSHOT_JOBS: ${MAX_QUEUED_SCREENSHOT_JOBS:-6}
+    TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
+    TRUSTED_CLIENT_IP_HEADER: ${TRUSTED_CLIENT_IP_HEADER:-}
+    # Windows bind mounts do not deliver file events; poll so `uvicorn --reload` sees edits.
+    WATCHFILES_FORCE_POLLING: "true"
+  # Source is bind-mounted for hot reload. The virtualenv lives in /opt/venv (see backend/Dockerfile),
+  # outside /app, so the mount never hides installed packages.
+  volumes:
+    - ./backend:/app
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    minio:
+      condition: service_healthy
+    minio-init:
+      condition: service_completed_successfully
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aso}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aso_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-aso}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5442}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    # A memory cap, so store cache entries (one per app, country and Play language) cannot fill the host.
+    # volatile-lru evicts only keys with a TTL (cache entries, rate-limit counters, arq job payloads) and never
+    # arq's queue itself. Set the same on the production Redis.
+    command: ["redis-server", "--maxmemory", "${REDIS_MAXMEMORY:-200mb}", "--maxmemory-policy", "volatile-lru"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6389}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    # Pinned to the last official release (tag + digest), so every machine runs the same build.
+    # Docker Hub no longer serves minio/minio to anonymous pulls: it works only where the image is
+    # already cached. Elsewhere set MINIO_IMAGE / MC_IMAGE in .env (see .env.example and docs/setup-guide.md).
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e}
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-aso_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-aso_minio_dev_password}
+    ports:
+      - "127.0.0.1:${MINIO_PORT:-9100}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9101}:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  # One-shot job: creates the screenshots bucket and its 7-day expiry rule (both idempotent), then exits 0.
+  # `mc ilm import` replaces the bucket's whole lifecycle config, so re-running it never adds a duplicate rule.
+  # Production (Cloudflare R2) needs the same 7-day rule, set on the bucket there (decision 18).
+  minio-init:
+    image: ${MC_IMAGE:-minio/mc:RELEASE.2025-08-13T08-35-41Z@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727}
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-aso_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-aso_minio_dev_password}
+      S3_BUCKET: ${S3_BUCKET:-aso-screenshots}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
+        mc mb --ignore-existing "local/$${S3_BUCKET}"
+        echo '{"Rules":[{"ID":"expire-after-7-days","Status":"Enabled","Expiration":{"Days":7}}]}' \
+          | mc ilm import "local/$${S3_BUCKET}"
+        mc ilm rule ls "local/$${S3_BUCKET}"
+    restart: "no"
+
+  api:
+    <<: *backend
+    # --reload-dir: poll only the application code, not caches or migrations.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/app"]
+    ports:
+      - "127.0.0.1:${API_PORT:-8100}:8000"
+    healthcheck:
+      # Liveness only (no external calls); readiness lives at /api/v1/health/ready.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  # Same code as api, but its own image: the worker-dev target adds the OCR engine (RapidOCR + ONNX Runtime,
+  # about 300 MB) with its models baked in, which the api never needs. No hot reload: run
+  # `docker compose restart worker` after editing worker code (`up -d --build worker` after changing app/ocr).
+  worker:
+    <<: *backend
+    build:
+      context: ./backend
+      target: worker-dev
+    image: aso-toolkit/worker:dev
+    command: ["arq", "app.workers.worker.WorkerSettings"]
+    environment:
+      <<: *backend-env
+      # "rapid" = the real OCR engine; "fake" = deterministic made-up text without models (tests use it).
+      OCR_ENGINE: ${OCR_ENGINE:-rapid}
+      # Threads of one OCR inference, and jobs run at once (OCR itself runs one image at a time).
+      OCR_THREADS: ${OCR_THREADS:-4}
+      WORKER_MAX_JOBS: ${WORKER_MAX_JOBS:-2}
+    # Measured peak: about 0.6 GB with every OCR language loaded, plus the keyword engine's dictionaries for the
+    # job languages (up to about 0.85 GB for all 12). 2 GB fits this dev machine's Docker VM; raise it on a server.
+    mem_limit: ${WORKER_MEM_LIMIT:-2g}
+    # arq exits when Redis is unreachable for a moment; come back instead of leaving jobs queued forever.
+    restart: on-failure
+
+  # Optional: Next.js in Docker. Day to day, run `pnpm dev` in ./frontend instead.
+  web:
+    profiles: ["web"]
+    build:
+      context: ./frontend
+      target: dev
+    image: aso-toolkit/frontend:dev
+    environment:
+      API_INTERNAL_URL: http://api:8000
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3100}
+      # Windows bind mounts do not deliver file events; poll instead.
+      WATCHPACK_POLLING: "true"
+      NEXT_WATCH_POLL_MS: "1000"
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3100}:3100"
+    # Anonymous volumes keep the image's Linux node_modules and a container-only .next
+    # from being hidden by (or mixed with) the Windows copies in the bind mount.
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:

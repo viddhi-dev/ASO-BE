@@ -1,0 +1,10 @@
+# OCR spike image, base layer (RapidOCR on ONNX Runtime). Spike only: the worker image gets these steps in Phase 2.
+# Versions resolved on 2026-11-18: rapidocr 3.10.0, onnxruntime 1.32.0, opencv-python-headless 5.1.0.95,
+# numpy 2.5.5, pillow 13.0.0. httpx and google-play-scraper are only for the benchmark's real-set download.
+# Build: docker build -f Dockerfile.base -t aso-toolkit/ocr-spike-rapid:base .
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_LINK_MODE=copy UV_NO_CACHE=1
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libgl1 libglib2.0-0 libfribidi0 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=ghcr.io/astral-sh/uv:0.9.30 /uv /usr/local/bin/
+RUN uv pip install --system "rapidocr>=3,<4" onnxruntime opencv-python-headless httpx google-play-scraper

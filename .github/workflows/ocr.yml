@@ -1,0 +1,60 @@
+name: OCR worker
+
+# The main CI (ci.yml) never installs the OCR libraries: its backend job skips the "ocr" tests. This workflow
+# builds the worker image (RapidOCR + ONNX Runtime, models baked in) and runs those tests in it. A cold build
+# downloads about 300 MB of wheels and 32 MB of models and the tests take about 2 minutes, so it runs only when
+# OCR code, the image or the dependencies change (and by hand).
+on:
+  push:
+    paths:
+      - backend/Dockerfile
+      - backend/pyproject.toml
+      - backend/uv.lock
+      - backend/app/ocr/**
+      - backend/app/workers/ocr_step.py
+      - backend/scripts/bake_ocr_models.py
+      - backend/tests/test_ocr_engine.py
+      - backend/tests/ocr_testset/**
+      - .github/workflows/ocr.yml
+  pull_request:
+    paths:
+      - backend/Dockerfile
+      - backend/pyproject.toml
+      - backend/uv.lock
+      - backend/app/ocr/**
+      - backend/app/workers/ocr_step.py
+      - backend/scripts/bake_ocr_models.py
+      - backend/tests/test_ocr_engine.py
+      - backend/tests/ocr_testset/**
+      - .github/workflows/ocr.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ocr-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  worker:
+    name: Worker image (OCR tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the worker image
+        run: docker build --target worker-dev --tag aso-toolkit/worker:ci backend
+
+      # Synthetic test set only: headline accuracy, the headline / subheadline / UI split, the 10-image time and
+      # peak memory. The tests need no database, Redis or network. The measurements are printed in the log.
+      # The plan's 15 s target is for 4 vCPU; a hosted runner may have 2, so the speed test only catches a
+      # big regression here.
+      - name: OCR tests
+        run: >-
+          docker run --rm --network none --env OCR_TEST_LATENCY_LIMIT_SECONDS=60
+          aso-toolkit/worker:ci pytest -q -m ocr
+
+      - name: Production worker image builds
+        run: docker build --target worker --tag aso-toolkit/worker:ci-prod backend

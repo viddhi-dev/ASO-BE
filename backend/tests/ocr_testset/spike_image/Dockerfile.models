@@ -1,0 +1,6 @@
+# OCR spike image with the models baked in (no downloads at run time). rapidocr[rtl] adds python-bidi for Arabic.
+# Build from this folder: docker build -f Dockerfile.models -t aso-toolkit/ocr-spike-rapid:models .
+FROM aso-toolkit/ocr-spike-rapid:base
+RUN uv pip install --system "rapidocr[rtl]>=3,<4"
+COPY bake_rapid.py /opt/bake_rapid.py
+RUN python /opt/bake_rapid.py && du -sh /usr/local/lib/python3.12/site-packages/rapidocr/models

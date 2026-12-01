@@ -1,0 +1,35 @@
+# Normalize line endings: LF in the repo and in working copies (Docker and CI run on Linux).
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Shell scripts must stay LF or they break inside containers.
+*.sh text eol=lf
+
+# Lockfiles: generated, collapse in GitHub diffs.
+pnpm-lock.yaml linguist-generated=true
+uv.lock linguist-generated=true
+
+# Binary files: never touch line endings, never diff as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.avif binary
+*.ico binary
+*.bmp binary
+*.tiff binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.eot binary
+*.zip binary
+*.gz binary
+*.mp4 binary
+*.webm binary
