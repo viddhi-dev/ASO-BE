@@ -123,6 +123,28 @@ class AppJobRequest(_JobOptions):
 ScreenshotJobRequest = Annotated[UploadJobRequest | AppJobRequest, Field(discriminator="source")]
 
 
+class CompetitorJobRequest(StrictCamelModel):
+    """POST /screenshots/competitor-jobs (plan section 22.6): the top 5 apps' first screenshots for one keyword."""
+
+    # Field order matters: the validators read store.
+    store: StoreName
+    country: Country = DEFAULT_COUNTRY
+    language: OcrLanguage = DEFAULT_OCR_LANGUAGE
+    keyword: TargetKeyword
+    device: Device
+    exclude_app_id: str | None = Field(default=None, min_length=1, max_length=MAX_APP_ID_CHARS)
+
+    @field_validator("device")
+    @classmethod
+    def _device_matches_store(cls, value: Device, info: ValidationInfo) -> Device:
+        store = info.data.get("store")
+        if store is not None and (value == "android") != (store == "play"):
+            raise PydanticCustomError(
+                "device_store_mismatch", "iphone and ipad need store appStore; android needs store play"
+            )
+        return value
+
+
 # --- Responses -------------------------------------------------------------------------------------------
 
 
@@ -157,6 +179,27 @@ class ScreenshotLine(CamelModel):
     role: LineRole
 
 
+type CaptionScoreStatus = Literal["pass", "partial", "fail", "notChecked"]
+
+
+class CaptionScoreItem(CamelModel):
+    id: str
+    label: str
+    points: int
+    max: int
+    status: CaptionScoreStatus
+    message: str
+
+
+class CaptionScore(CamelModel):
+    """Plan section 22.4: 0-100 over the items that could be checked."""
+
+    total: int
+    earned: int
+    checked_max: int
+    items: list[CaptionScoreItem]
+
+
 class ScreenshotResult(CamelModel):
     index: int = Field(description="1-based, in store or upload order")
     status: ScreenshotStatus
@@ -171,6 +214,10 @@ class ScreenshotResult(CamelModel):
     ui_text: list[str]
     lines: list[ScreenshotLine]
     confidence: float | None = Field(description="Mean confidence of the caption lines")
+    text_source: Literal["ocr", "ai"] = Field(
+        default="ocr", description="ai: the caption was re-read by the AI because OCR found none or read it poorly"
+    )
+    caption_score: CaptionScore | None = Field(default=None, description="null for failed screenshots and old reports")
 
 
 class ScreenshotStats(CamelModel):
@@ -180,6 +227,7 @@ class ScreenshotStats(CamelModel):
     with_caption: int
     caption_words: int
     average_confidence: float | None = Field(description="0..1, 2 decimals")
+    average_caption_score: int | None = Field(default=None, description="Mean caption score of the read screenshots")
 
 
 class ScreenshotTarget(CamelModel):
@@ -210,11 +258,34 @@ class ScreenshotReport(CamelModel):
     warnings: list[ScreenshotWarning]
 
 
+class CompetitorScreenshots(CamelModel):
+    rank: int = Field(description="Position in the store search (your own app's position is skipped)")
+    app: AppSummary
+    screenshots: list[ScreenshotResult] = Field(description="The first 3 screenshots, with caption scores")
+
+
+class CompetitorScreenshotReport(CamelModel):
+    """Plan section 22.6: what the top apps for a keyword write on their first screenshots."""
+
+    source: Literal["competitors"]
+    keyword: str
+    store: StoreName
+    device: Device
+    country: str
+    language: str
+    competitors: list[CompetitorScreenshots]
+    skipped: int = Field(description="Top apps left out: no listing, or no screenshots for the device")
+    keywords: KeywordTables = Field(description="Caption phrases over all apps; counts keyed app1..app5 (list order)")
+
+
+type AnyScreenshotReport = Annotated[ScreenshotReport | CompetitorScreenshotReport, Field(discriminator="source")]
+
+
 class ScreenshotJobResponse(CamelModel):
     job_id: uuid.UUID
     status: JobStatus
     progress: JobProgress
-    result: ScreenshotReport | None
+    result: AnyScreenshotReport | None
     error: JobError | None
     created_at: datetime
     finished_at: datetime | None

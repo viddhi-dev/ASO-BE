@@ -523,6 +523,7 @@ def test_job_status_queued_running_done(
         "withCaption": 0,
         "captionWords": 0,
         "averageConfidence": None,
+        "averageCaptionScore": None,
     }
 
 

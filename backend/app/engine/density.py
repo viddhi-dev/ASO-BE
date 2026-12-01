@@ -139,6 +139,18 @@ def _field_stats(store: Store, fields: Mapping[str, str], sources: Sequence[_Sou
     return stats
 
 
+def screenshot_hits(captions: Sequence[str], language: str, keywords: Sequence[str]) -> dict[str, list[int]]:
+    """Target keyword -> 1-based screenshots whose caption holds it (same matching as the listing: lemmas)."""
+    texts = {f"screenshot{index}": caption for index, caption in enumerate(captions, start=1) if caption.strip()}
+    if not texts or not keywords:
+        return {keyword: [] for keyword in keywords}
+    result = analyze_texts(texts, language=language, target_keywords=keywords)
+    return {
+        target.keyword: sorted(int(name.removeprefix("screenshot")) for name, count in target.fields.items() if count)
+        for target in result.targets
+    }
+
+
 def analyze(
     *,
     mode: Mode,
@@ -149,9 +161,12 @@ def analyze(
     target_keywords: Sequence[str] = (),
     remove_stop_words: bool = True,
     min_count: int = 1,
+    screenshot_captions: Sequence[str] | None = None,
 ) -> AnalysisResult:
     """Analyze store fields (mode "fields") or one pasted text (mode "paste"). Pure: no I/O.
 
+    screenshot_captions: the listing's screenshot captions in store order (fields mode). They are not part of the
+    density counts; the App Store score uses them for its screenshot item (plan section 22.5).
     Inputs are expected to be validated by the API schema; impossible combinations raise ValueError.
     """
     if not is_supported(language):
@@ -218,7 +233,14 @@ def analyze(
         listing_store, listing_fields = listing
         if listing_store == "appStore":
             waste = waste_check(listing_fields, _segments_by_field(sources))
-        score = score_listing(listing_store, field_stats, [target for _, target in targets], warnings, waste=waste)
+        hits = (
+            screenshot_hits(screenshot_captions, language, [target.keyword for _, target in targets])
+            if screenshot_captions is not None and listing_store == "appStore"
+            else None
+        )
+        score = score_listing(
+            listing_store, field_stats, [target for _, target in targets], warnings, waste=waste, screenshot_hits=hits
+        )
 
     return AnalysisResult(
         language=language,

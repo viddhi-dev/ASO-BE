@@ -2,6 +2,7 @@
 
 from fastapi import Request
 
+from app.ai.service import AIService
 from app.fetchers.service import AppService
 from app.storage.objects import ObjectStorage
 from app.workers.queue import JobQueue
@@ -17,3 +18,7 @@ def get_object_storage(request: Request) -> ObjectStorage:
 
 def get_job_queue(request: Request) -> JobQueue:
     return request.app.state.job_queue
+
+
+def get_ai_service(request: Request) -> AIService:
+    return request.app.state.ai_service

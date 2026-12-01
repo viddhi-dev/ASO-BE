@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Job, Report, Screenshot
@@ -13,7 +13,9 @@ from app.models.types import utc_now
 
 # Files, rows and results expire after this many days (decision 18).
 RETENTION_DAYS = 7
+SHARED_REPORT_DAYS = 30  # share links (plan section 22.7)
 JOB_TYPE_SCREENSHOTS = "screenshots"
+JOB_TYPE_COMPETITOR_SCREENSHOTS = "competitor_screenshots"
 REPORT_TOOL_SCREENSHOTS = "screenshot-text"
 
 
@@ -62,8 +64,10 @@ async def find_uploads(
     return {row.id: row for row in rows}
 
 
-async def create_job(session: AsyncSession, *, input_json: dict[str, Any], total: int) -> Job:
-    job = Job(type=JOB_TYPE_SCREENSHOTS, status="queued", progress_done=0, progress_total=total, input_json=input_json)
+async def create_job(
+    session: AsyncSession, *, input_json: dict[str, Any], total: int, job_type: str = JOB_TYPE_SCREENSHOTS
+) -> Job:
+    job = Job(type=job_type, status="queued", progress_done=0, progress_total=total, input_json=input_json)
     session.add(job)
     await session.commit()
     return job
@@ -126,11 +130,33 @@ async def fail_job(session: AsyncSession, job_id: uuid.UUID, *, code: str, messa
     await session.commit()
 
 
-async def delete_expired(session: AsyncSession, cutoff: datetime) -> dict[str, int]:
-    """Delete rows created before `cutoff`. Jobs go first: they point at reports."""
+async def delete_expired(
+    session: AsyncSession, cutoff: datetime, *, shared_cutoff: datetime | None = None
+) -> dict[str, int]:
+    """Delete rows created before `cutoff`; shared reports (with a share_id) only before `shared_cutoff` (plan
+    section 22.7: share links last 30 days). Jobs go first: they point at reports."""
+    shared_cutoff = shared_cutoff or cutoff
     counts: dict[str, int] = {}
-    for name, model in (("jobs", Job), ("reports", Report), ("screenshots", Screenshot)):
-        result = await session.execute(delete(model).where(model.created_at < cutoff))
+    statements = (
+        ("jobs", delete(Job).where(Job.created_at < cutoff)),
+        (
+            "reports",
+            delete(Report).where(
+                or_(
+                    and_(Report.share_id.is_(None), Report.created_at < cutoff),
+                    and_(Report.share_id.is_not(None), Report.created_at < shared_cutoff),
+                )
+            ),
+        ),
+        ("screenshots", delete(Screenshot).where(Screenshot.created_at < cutoff)),
+    )
+    for name, statement in statements:
+        result = await session.execute(statement)
         counts[name] = int(getattr(result, "rowcount", 0) or 0)
     await session.commit()
     return counts
+
+
+def shared_retention_cutoff(now: datetime | None = None) -> datetime:
+    """Shared reports older than this are gone (share links last SHARED_REPORT_DAYS)."""
+    return (now or utc_now()) - timedelta(days=SHARED_REPORT_DAYS)

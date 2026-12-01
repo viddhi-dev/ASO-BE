@@ -8,7 +8,18 @@ from fastapi.testclient import TestClient
 ANALYZE = "/api/v1/keyword-density/analyze"
 CONFIG = "/api/v1/keyword-density/config"
 
-TOP_LEVEL_KEYS = {"language", "store", "mode", "stats", "fields", "keywords", "targets", "warnings"}
+TOP_LEVEL_KEYS = {
+    "language",
+    "store",
+    "mode",
+    "stats",
+    "fields",
+    "keywords",
+    "targets",
+    "warnings",
+    "score",
+    "wasteCheck",
+}
 STATS_KEYS = {"totalWords", "uniqueWords", "characters", "charactersNoSpaces", "sentences", "stopWordsRemoved"}
 
 
@@ -39,6 +50,8 @@ def test_paste_mode(client: TestClient) -> None:
     assert data["language"] == "en"
     assert data["store"] is None
     assert data["mode"] == "paste"
+    assert data["score"] is None
+    assert data["wasteCheck"] is None
     assert data["fields"] == []
     assert data["stats"] == {
         "totalWords": 6,
@@ -334,3 +347,33 @@ def test_config(client: TestClient) -> None:
         ],
         "limits": {"maxTargets": 10, "maxPasteChars": 20000, "maxFieldChars": 10000, "minWordsForDensityCheck": 50},
     }
+
+
+def test_screenshot_captions_check_the_app_store_screenshot_item(client: TestClient) -> None:
+    body = {
+        "mode": "fields",
+        "store": "appStore",
+        "fields": {"title": "Calm: Sleep & Meditation"},
+        "targetKeywords": ["sleep"],
+        "screenshotCaptions": ["Better sleep tonight"],
+    }
+    data = _post(client, body).json()
+    item = next(item for item in data["score"]["items"] if item["id"] == "screenshotKeywords")
+    assert (item["points"], item["status"]) == (10, "pass")
+    assert data["score"]["version"] == "2"
+
+
+@pytest.mark.parametrize(
+    ("change", "error_type"),
+    [
+        ({"mode": "paste", "text": "Sleep", "store": None, "fields": None}, "captions_not_allowed"),
+        ({"screenshotCaptions": ["x"] * 11}, "too_long"),
+        ({"screenshotCaptions": ["x" * 501]}, "string_too_long"),
+    ],
+)
+def test_invalid_screenshot_captions(client: TestClient, change: dict[str, object], error_type: str) -> None:
+    body = {"mode": "fields", "store": "appStore", "fields": {"title": "Calm"}, "screenshotCaptions": ["Sleep"]}
+    body = {key: value for key, value in {**body, **change}.items() if value is not None}
+    response = _post(client, body)
+    assert response.status_code == 422
+    assert error_type in {detail["type"] for detail in response.json()["error"]["details"]}

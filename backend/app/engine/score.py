@@ -28,8 +28,14 @@ from app.engine.thresholds import (
 )
 from app.engine.waste import DUPLICATE_CODES
 
-SCORE_VERSION = "1"
+# "2" (Phase 4): the App Store screenshot item is checked when screenshot captions are sent.
+SCORE_VERSION = "2"
 MAX_POINTS = 100
+# App Store screenshot item: the main keyword in one of the first screenshots' captions earns it in full; only a
+# secondary keyword there, or the main keyword later, earns this share.
+SCREENSHOT_ITEM_POINTS = 10
+FIRST_SCREENSHOTS = 3
+PARTIAL_SCREENSHOT_SHARE = 0.5
 
 # Play: character use earns points per field from these lengths (title of 30, short of 80, full of 4,000).
 PLAY_TITLE_GOOD_CHARS = 25
@@ -247,6 +253,7 @@ def _app_store(
     secondary: Sequence[TargetStat],
     waste: WasteCheck | None,
     keyword_field_given: bool,
+    screenshot_hits: Mapping[str, Sequence[int]] | None,
 ) -> None:
     if primary is None:
         _no_target(builder, "nameKeyword", "Main keyword in app name", 30)
@@ -306,19 +313,61 @@ def _app_store(
         "Remove repeated words (see the waste check) and use the space for new keywords.",
     )
 
-    builder.not_checked(
-        "screenshotKeywords",
-        "Keywords in screenshots 1-3",
-        10,
-        "Screenshot captions are checked by the App Screenshot Text Extractor.",
-        None,
-    )
+    _screenshot_item(builder, primary, secondary, screenshot_hits)
 
     parts = [
         ("App name", lengths.get("title", 0), APP_STORE_NAME_GOOD_CHARS, 30),
         ("Subtitle", lengths.get("subtitle", 0), APP_STORE_SUBTITLE_GOOD_CHARS, 30),
     ]
     _length_item(builder, "nameSubtitleUse", "App name and subtitle length", 10, parts)
+
+
+def _screenshot_item(
+    builder: _Builder,
+    primary: TargetStat | None,
+    secondary: Sequence[TargetStat],
+    hits: Mapping[str, Sequence[int]] | None,
+) -> None:
+    """App Store: keywords in the captions of screenshots 1-3 (plan section 22.5). Checked only with captions."""
+    label, max_points = "Keywords in screenshots 1-3", SCREENSHOT_ITEM_POINTS
+    if hits is None:
+        builder.not_checked(
+            "screenshotKeywords",
+            label,
+            max_points,
+            "Add your screenshot text (App Screenshot Text Extractor) to check this.",
+            None,
+        )
+        return
+    if primary is None:
+        _no_target(builder, "screenshotKeywords", label, max_points)
+        return
+    kw = primary.keyword
+    fix = (
+        f'Put "{kw}" in the caption of one of the first {FIRST_SCREENSHOTS} screenshots: most visitors see only those.'
+    )
+    main_hits = list(hits.get(kw, ()))
+    early = [index for index in main_hits if index <= FIRST_SCREENSHOTS]
+    if early:
+        builder.add(
+            "screenshotKeywords",
+            label,
+            max_points,
+            max_points,
+            f'"{kw}" is in the caption of screenshot {early[0]}.',
+            None,
+        )
+        return
+    secondary_early = [t.keyword for t in secondary if any(i <= FIRST_SCREENSHOTS for i in hits.get(t.keyword, ()))]
+    if main_hits or secondary_early:
+        message = (
+            f'"{kw}" appears only from screenshot {main_hits[0]} on.'
+            if main_hits
+            else f'Screenshots 1-{FIRST_SCREENSHOTS} have "{secondary_early[0]}" but not the main keyword.'
+        )
+        builder.add("screenshotKeywords", label, max_points, max_points * PARTIAL_SCREENSHOT_SHARE, message, fix)
+        return
+    builder.add("screenshotKeywords", label, max_points, 0, "No target keyword in the first screenshot captions.", fix)
 
 
 def score_listing(
@@ -328,8 +377,12 @@ def score_listing(
     warnings: Sequence[DensityWarning],
     *,
     waste: WasteCheck | None = None,
+    screenshot_hits: Mapping[str, Sequence[int]] | None = None,
 ) -> AsoScore:
-    """The ASO Text Score of one listing from the analysis results (no text is read again)."""
+    """The ASO Text Score of one listing from the analysis results (no text is read again).
+
+    screenshot_hits: target keyword -> 1-based screenshots whose caption holds it; None when no captions were sent.
+    """
     lengths = {item.field: item.length for item in fields}
     words = {item.field: item.words for item in fields}
     primary = targets[0] if targets else None
@@ -339,5 +392,5 @@ def score_listing(
         stuffing = any(warning.code == "KEYWORD_STUFFING" for warning in warnings)
         _play(builder, lengths, words, primary, secondary, stuffing)
     else:
-        _app_store(builder, lengths, primary, secondary, waste, lengths.get(KEYWORD_FIELD, 0) > 0)
+        _app_store(builder, lengths, primary, secondary, waste, lengths.get(KEYWORD_FIELD, 0) > 0, screenshot_hits)
     return builder.result(primary.keyword if primary else None)

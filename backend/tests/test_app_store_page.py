@@ -1,5 +1,6 @@
 """App Store subtitle from the listing page (app/fetchers/app_store_page.py), on a saved page and a mock host."""
 
+import json
 from pathlib import Path
 
 import httpx
@@ -32,7 +33,8 @@ def test_parse_picks_the_apps_own_subtitle() -> None:
         "<html></html>",
         '<script id="serialized-server-data">not json</script>',
         '<script id="serialized-server-data">{"data": []}</script>',
-        '<script id="serialized-server-data">{"data": [{"data": {"lockup": {"adamId": "1", "subtitle": "x"}}}]}</script>',
+        '<script id="serialized-server-data">'
+        '{"data": [{"data": {"lockup": {"adamId": "1", "subtitle": "x"}}}]}</script>',
     ],
 )
 def test_parse_unknown_shapes_are_none(html: str) -> None:
@@ -40,7 +42,8 @@ def test_parse_unknown_shapes_are_none(html: str) -> None:
 
 
 def test_parse_app_without_subtitle_is_empty() -> None:
-    html = f'<script id="serialized-server-data">{{"data": [{{"data": {{"lockup": {{"adamId": "{CALM_ID}"}}}}}}]}}</script>'
+    payload = json.dumps({"data": [{"data": {"lockup": {"adamId": str(CALM_ID)}}}]})
+    html = f'<script id="serialized-server-data">{payload}</script>'
     assert parse_subtitle(html, CALM_ID) == ""
 
 

@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 
+from app.ai.service import AIService, create_ai_provider
 from app.api.v1.router import api_router
 from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.config import get_settings
@@ -51,9 +52,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     # arq's client shares the Redis connection pool (closed with `redis` below).
     app.state.job_queue = ArqJobQueue(ArqRedis(pool_or_conn=redis.connection_pool))
+    app.state.ai_service = AIService(
+        create_ai_provider(settings), redis, max_calls_per_day=settings.ai_max_calls_per_day
+    )
     try:
         yield
     finally:
+        await app.state.ai_service.aclose()
         await itunes.aclose()
         await app_store_pages.aclose()
         await redis.aclose()

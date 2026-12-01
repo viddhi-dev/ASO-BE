@@ -82,3 +82,11 @@ BRAND_FUZZY_MIN_CHARS = 5  # brand words this long also match with one letter mi
 
 # report warnings: a caption read with a mean confidence below this is LOW_CONFIDENCE ("check the text by eye").
 LOW_CONFIDENCE_THRESHOLD = 0.8
+
+# --- caption score (plan section 22.4) ------------------------------------------------------------------------
+# Headline words: up to SHORT is full points, up to MEDIUM partial, more is low (a thumbnail shows ~6 words).
+CAPTION_SHORT_WORDS = 6
+CAPTION_MEDIUM_WORDS = 8
+# Readable size: the headline's character width as a share of the reference side (the measure the layout split
+# uses). The headline floor is HEADLINE_MIN_SIZE_RATIO; at READABLE and above it reads well as a store thumbnail.
+CAPTION_READABLE_SIZE_RATIO = 0.035

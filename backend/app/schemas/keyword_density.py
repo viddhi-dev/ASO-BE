@@ -73,6 +73,13 @@ def _clean_target(value: str) -> str:
 
 TargetKeyword = Annotated[str, AfterValidator(_clean_target)]
 
+# Screenshot captions for the score (plan section 22.5): one per screenshot, in store order.
+MAX_SCREENSHOT_CAPTIONS = 10
+MAX_CAPTION_CHARS = 500
+ScreenshotCaptions = Annotated[
+    list[Annotated[str, Field(max_length=MAX_CAPTION_CHARS)]], Field(max_length=MAX_SCREENSHOT_CAPTIONS)
+]
+
 
 class StoreFieldsInput(StrictCamelModel):
     """Listing fields. Which keys are allowed depends on the store (checked by the request model)."""
@@ -103,6 +110,16 @@ class KeywordDensityAnalyzeRequest(StrictCamelModel):
     text: PasteText | None = Field(default=None, validate_default=True)
     target_keywords: list[TargetKeyword] = Field(default_factory=list, max_length=MAX_TARGETS)
     options: AnalyzeOptions = Field(default_factory=AnalyzeOptions)
+    screenshot_captions: ScreenshotCaptions | None = Field(
+        default=None, description="Fields mode: screenshot captions in store order, for the App Store score (v2)"
+    )
+
+    @field_validator("screenshot_captions")
+    @classmethod
+    def _captions_need_fields_mode(cls, value: list[str] | None, info: ValidationInfo) -> list[str] | None:
+        if value is not None and info.data.get("mode") == "paste":
+            raise PydanticCustomError("captions_not_allowed", "screenshotCaptions are only allowed in fields mode")
+        return value
 
     @field_validator("store")
     @classmethod

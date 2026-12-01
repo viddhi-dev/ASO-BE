@@ -35,8 +35,21 @@ class Settings(BaseSettings):
 
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
-    ai_provider: str = "gemini"
+    # AI (plan section 22.1). "gemini" is on only with a key; "fake" gives deterministic output (tests, local UI
+    # work without a key); "none" switches AI off. The UI hides AI controls while it is off (decision 21).
+    ai_provider: Literal["gemini", "fake", "none"] = "gemini"
     gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_api_base_url: str = "https://generativelanguage.googleapis.com"
+    ai_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
+    # Free-tier protection: AI calls per day over all clients (cache hits do not count). Above it: AI_QUOTA_REACHED.
+    ai_max_calls_per_day: int = Field(default=200, ge=1)
+    # Tool 2: screenshots per job the AI may re-read when OCR found no headline or read it with low confidence.
+    ai_vision_max_per_job: int = Field(default=3, ge=0, le=10)
+    rate_limit_ai_per_hour: int = Field(default=5, ge=1)
+    # Leads (export emails) and share links per client IP per hour (plan section 22.7).
+    rate_limit_leads_per_hour: int = Field(default=10, ge=1)
+    rate_limit_shares_per_hour: int = Field(default=20, ge=1)
 
     # Requests per client IP per minute for POST /api/v1/keyword-density/analyze (plan section 8).
     rate_limit_analyze_per_min: int = Field(default=60, ge=1)
@@ -49,6 +62,8 @@ class Settings(BaseSettings):
     rate_limit_compare_per_hour: int = Field(default=20, ge=1)
     rate_limit_uploads_per_hour: int = Field(default=60, ge=1)
     rate_limit_ocr_jobs_per_hour: int = Field(default=10, ge=1)
+    # Competitor screenshot jobs read up to 15 images each (plan section 22.6), so fewer per hour.
+    rate_limit_competitor_jobs_per_hour: int = Field(default=5, ge=1)
     # Job status polling: generous, it only stops a runaway client.
     rate_limit_job_status_per_min: int = Field(default=600, ge=1)
 
@@ -105,6 +120,13 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+    @property
+    def ai_enabled(self) -> bool:
+        """AI features are on: the fake provider, or Gemini with a key (decision 21)."""
+        if self.ai_provider == "fake":
+            return True
+        return self.ai_provider == "gemini" and bool(self.gemini_api_key.get_secret_value().strip())
 
 
 @lru_cache

@@ -10,7 +10,7 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.screenshots.repository import delete_expired, retention_cutoff
+from app.screenshots.repository import delete_expired, retention_cutoff, shared_retention_cutoff
 from app.storage.objects import STORE_PREFIX, UPLOADS_PREFIX, ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,7 @@ async def cleanup_expired(
 ) -> dict[str, int]:
     cutoff = retention_cutoff(now)
     async with sessionmaker() as session:
-        counts = await delete_expired(session, cutoff)
+        counts = await delete_expired(session, cutoff, shared_cutoff=shared_retention_cutoff(now))
     keys = [key for prefix in EXPIRING_PREFIXES for key in await storage.list_older_than(prefix, cutoff)]
     await storage.delete(keys)
     counts["objects"] = len(keys)

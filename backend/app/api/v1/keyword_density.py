@@ -45,6 +45,7 @@ async def analyze_keywords(body: KeywordDensityAnalyzeRequest) -> KeywordDensity
         target_keywords=body.target_keywords,
         remove_stop_words=body.options.remove_stop_words,
         min_count=body.options.min_count,
+        screenshot_captions=body.screenshot_captions,
     )
     return KeywordDensityAnalyzeResponse.model_validate(result, from_attributes=True)
 

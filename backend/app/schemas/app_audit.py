@@ -12,6 +12,7 @@ from app.schemas.keyword_density import (
     CamelModel,
     FieldText,
     KeywordDensityAnalyzeResponse,
+    ScreenshotCaptions,
     StoreFieldsInput,
     StrictCamelModel,
     TargetKeyword,
@@ -29,6 +30,9 @@ class AppAuditRequest(StrictCamelModel):
     target_keywords: list[TargetKeyword] = Field(default_factory=list, max_length=MAX_TARGETS)
     keyword_field: FieldText | None = Field(
         default=None, description="App Store only: the private 100-character keyword field, typed by the user"
+    )
+    screenshot_captions: ScreenshotCaptions | None = Field(
+        default=None, description="Screenshot captions in store order, for the App Store score (v2)"
     )
 
     @field_validator("target_keywords")

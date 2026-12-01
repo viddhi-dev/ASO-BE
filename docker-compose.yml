@@ -31,8 +31,13 @@ x-backend: &backend
     S3_BUCKET: ${S3_BUCKET:-aso-screenshots}
     S3_REGION: ${S3_REGION:-us-east-1}
     CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3100}
+    # AI (plan section 22): off until GEMINI_API_KEY is set in .env; AI_PROVIDER=fake gives test text without a key.
     AI_PROVIDER: ${AI_PROVIDER:-gemini}
     GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+    AI_MAX_CALLS_PER_DAY: ${AI_MAX_CALLS_PER_DAY:-200}
+    AI_VISION_MAX_PER_JOB: ${AI_VISION_MAX_PER_JOB:-3}
+    RATE_LIMIT_AI_PER_HOUR: ${RATE_LIMIT_AI_PER_HOUR:-50}
     RATE_LIMIT_ANALYZE_PER_MIN: ${RATE_LIMIT_ANALYZE_PER_MIN:-60}
     # Tool 2 limits. Code defaults are the production values (search 30/min, resolve 30/min, uploads 60/h,
     # OCR jobs 10/h, job status 600/min). Local dev raises uploads and jobs: every local client shares one
@@ -45,6 +50,10 @@ x-backend: &backend
     # Tool 1 app audit and competitor compare (production 20/h each), raised locally like the Tool 2 limits.
     RATE_LIMIT_APP_AUDIT_PER_HOUR: ${RATE_LIMIT_APP_AUDIT_PER_HOUR:-200}
     RATE_LIMIT_COMPARE_PER_HOUR: ${RATE_LIMIT_COMPARE_PER_HOUR:-200}
+    # Phase 4 (plan section 22): competitor screenshot jobs 5/h, leads 10/h, share links 20/h in production.
+    RATE_LIMIT_COMPETITOR_JOBS_PER_HOUR: ${RATE_LIMIT_COMPETITOR_JOBS_PER_HOUR:-50}
+    RATE_LIMIT_LEADS_PER_HOUR: ${RATE_LIMIT_LEADS_PER_HOUR:-100}
+    RATE_LIMIT_SHARES_PER_HOUR: ${RATE_LIMIT_SHARES_PER_HOUR:-200}
     # Screenshot jobs queued or running at once (all clients); above it: 503 QUEUE_BUSY.
     MAX_QUEUED_SCREENSHOT_JOBS: ${MAX_QUEUED_SCREENSHOT_JOBS:-6}
     TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}

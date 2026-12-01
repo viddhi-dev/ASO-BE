@@ -131,9 +131,14 @@ def test_failed_screenshot_result_shape() -> None:
         "uiText": [],
         "lines": [],
         "confidence": None,
+        "textSource": "ocr",
+        "captionScore": None,  # failed screenshots are not scored
     }
     done = report.screenshots[1].model_dump(by_alias=True)
     assert "error" not in done  # optional keys are left out, never null
+    score = done["captionScore"]
+    assert score["checkedMax"] == 75  # no target keywords: the keyword item is not checked
+    assert [item["status"] for item in score["items"]][::3] == ["pass", "notChecked"]
     assert done["lines"][0] == {"text": "Calm", "confidence": 0.95, "box": (0, 0, 100, 40), "role": "headline"}
 
 

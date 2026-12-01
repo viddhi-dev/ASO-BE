@@ -20,12 +20,8 @@ def _item(score: AsoScore, item_id: str) -> ScoreItem:
 
 
 def _description(keyword: str, mentions: int, words: int) -> str:
-    """About `words` words with `keyword` `mentions` times."""
-    filler = FILLER.split()
-    body: list[str] = []
-    while len(body) < words - mentions * len(keyword.split()):
-        body += filler
-    body = body[: words - mentions * len(keyword.split())]
+    """About `words` words with `keyword` `mentions` times. Filler words are unique: none reads as stuffing."""
+    body = [f"word{index}" for index in range(words - mentions * len(keyword.split()))]
     step = max(len(body) // (mentions + 1), 1)
     for index in range(mentions):
         body.insert(step * (index + 1) + index, keyword)
@@ -50,7 +46,7 @@ def test_play_strong_listing_scores_high() -> None:
     assert score.checked_max == 100
     assert score.total >= 80
     assert score.primary_keyword == "habit tracker"
-    assert score.version == "1"
+    assert score.version == "2"
 
 
 def test_play_missing_keyword_gives_high_priority_fixes() -> None:
@@ -157,3 +153,67 @@ def test_paste_mode_has_no_score() -> None:
 
     assert result.score is None
     assert result.waste_check is None
+
+
+# --- App Store screenshot item (score version 2, plan section 22.5) ------------------------------------------
+
+SCREENSHOT_LISTING = {"title": "Calm: Sleep & Meditation", "subtitle": "Relax, focus and sleep"}
+
+
+def _screenshot_item(captions: list[str], targets: list[str]) -> ScoreItem:
+    result = analyze(
+        mode="fields",
+        language="en",
+        store="appStore",
+        fields=SCREENSHOT_LISTING,
+        target_keywords=targets,
+        screenshot_captions=captions,
+    )
+    assert result.score is not None
+    return _item(result.score, "screenshotKeywords")
+
+
+@pytest.mark.parametrize(
+    ("captions", "points", "status"),
+    [
+        (["Fall asleep faster", "Better sleep tonight", "Daily calm"], 10, "pass"),  # main keyword in screenshot 2
+        (["Fall asleep faster", "Daily calm", "Rain sounds", "Sleep stories"], 5, "partial"),  # main only in 4
+        (["Relax in minutes", "Daily calm"], 5, "partial"),  # only the secondary keyword early
+        (["Daily calm", "Rain sounds"], 0, "fail"),
+        ([], 0, "fail"),  # captions sent but none found
+        (["", "Better sleep"], 10, "pass"),  # empty captions keep their position
+    ],
+)
+def test_screenshot_item_with_captions(captions: list[str], points: float, status: str) -> None:
+    item = _screenshot_item(captions, ["sleep", "relax"])
+    assert (item.points, item.status) == (points, status)
+
+
+def test_screenshot_item_counts_toward_the_total_only_with_captions() -> None:
+    without = analyze(
+        mode="fields", language="en", store="appStore", fields=SCREENSHOT_LISTING, target_keywords=["sleep"]
+    )
+    with_captions = analyze(
+        mode="fields",
+        language="en",
+        store="appStore",
+        fields=SCREENSHOT_LISTING,
+        target_keywords=["sleep"],
+        screenshot_captions=["Sleep better"],
+    )
+    assert without.score is not None
+    assert with_captions.score is not None
+    assert with_captions.score.checked_max == without.score.checked_max + 10
+
+
+def test_play_ignores_screenshot_captions() -> None:
+    result = analyze(
+        mode="fields",
+        language="en",
+        store="play",
+        fields={"title": "Calm"},
+        target_keywords=["sleep"],
+        screenshot_captions=["Sleep better"],
+    )
+    assert result.score is not None
+    assert all(item.id != "screenshotKeywords" for item in result.score.items)

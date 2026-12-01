@@ -8,25 +8,32 @@ decoded at once would be about 1.6 GB of pixels, more than the worker's memory l
 """
 
 import asyncio
+import dataclasses
+import io
 import logging
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Protocol
+from typing import Literal, Protocol
 
 from botocore.exceptions import BotoCoreError, ClientError
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.base import AIError, ImagePart
+from app.ai.prompts import image_text_request
+from app.ai.service import AIService
 from app.fetchers.images import ImageDownloadError
 from app.models.types import as_utc, utc_now
 from app.ocr.engine import OCREngine
-from app.ocr.layout import brand_words
-from app.screenshots.inputs import StoredAppJob, StoredJobInput, parse_job_input
-from app.screenshots.report import ScreenshotOutcome, build_report
+from app.ocr.layout import LayoutLine, ScreenshotText, brand_words
+from app.ocr.thresholds import LOW_CONFIDENCE_THRESHOLD
+from app.schemas.screenshots import LineRole
+from app.screenshots.inputs import StoredAppJob, StoredCompetitorJob, StoredJobInput, parse_job_input
+from app.screenshots.report import CompetitorOutcomes, ScreenshotOutcome, build_competitor_report, build_report
 from app.screenshots.repository import (
     add_screenshot,
     fail_job,
@@ -46,6 +53,9 @@ logger = logging.getLogger(__name__)
 # Images loaded (downloaded or read from storage and decoded) ahead of the one being read. A download takes
 # about as long as one OCR pass, so two ahead keep the OCR busy; more would only hold more pixels in memory.
 LOAD_AHEAD = 2
+# AI vision fallback image: long side and JPEG quality (a caption stays sharp; the upload stays small).
+AI_IMAGE_MAX_SIDE = 1280
+AI_IMAGE_JPEG_QUALITY = 85
 
 type EngineFactory = Callable[[str], OCREngine]
 
@@ -60,6 +70,14 @@ class JobContext:
     storage: ObjectStorage
     downloader: ImageDownloader
     engine_for: EngineFactory  # language -> engine, created on first use
+    # AI vision fallback (plan section 22.3): re-reads up to ai_vision_max weak screenshots per job.
+    ai: AIService | None = None
+    ai_vision_max: int = 0
+
+
+@dataclass(slots=True)
+class _AiBudget:
+    left: int
 
 
 class ScreenshotFailedError(Exception):
@@ -77,6 +95,10 @@ class _Item:
     upload_id: str | None
     source_url: str | None
     load: Callable[[], Awaitable[Image.Image]]  # started only when the item comes within LOAD_AHEAD of the OCR
+    # Competitor jobs: which app (position in the job's list), its own brand words, and the index within the app.
+    group: int = 0
+    brand: str | None = None
+    local_index: int = 0
 
 
 async def _decode_upload(ctx: JobContext, storage_key: str | None) -> Image.Image:
@@ -132,6 +154,13 @@ async def _download(ctx: JobContext, url: str) -> Image.Image:
 
 
 async def _items(ctx: JobContext, spec: StoredJobInput) -> list[_Item]:
+    if isinstance(spec, StoredCompetitorJob):
+        items: list[_Item] = []
+        for group, competitor in enumerate(spec.apps):
+            brand = brand_words(competitor.app.title, competitor.app.app_id if spec.store == "play" else None)
+            for local, url in enumerate(competitor.screenshot_urls, start=1):
+                items.append(_Item(len(items) + 1, None, url, lambda url=url: _download(ctx, url), group, brand, local))
+        return items
     if isinstance(spec, StoredAppJob):
         return [
             _Item(index, None, url, lambda url=url: _download(ctx, url))
@@ -147,8 +176,73 @@ async def _items(ctx: JobContext, spec: StoredJobInput) -> list[_Item]:
     return items
 
 
+def _weak(text: ScreenshotText) -> bool:
+    """OCR found no headline, or read the caption with low confidence: worth an AI second reading."""
+    return not text.headline or (text.confidence is not None and text.confidence < LOW_CONFIDENCE_THRESHOLD)
+
+
+def _jpeg_for_ai(image: Image.Image) -> bytes:
+    """A smaller JPEG copy: enough to read a caption, fewer bytes and tokens to send."""
+    copy = image.convert("RGB")
+    copy.thumbnail((AI_IMAGE_MAX_SIDE, AI_IMAGE_MAX_SIDE))
+    buffer = io.BytesIO()
+    copy.save(buffer, format="JPEG", quality=AI_IMAGE_JPEG_QUALITY)
+    return buffer.getvalue()
+
+
+def _norm(value: str) -> str:
+    return " ".join(value.casefold().split())
+
+
+def apply_ai_text(text: ScreenshotText, headline: str, subheadline: str) -> ScreenshotText:
+    """The OCR result with the AI's caption. Lines keep their boxes; a line's role changes only where its text is
+    part of the AI headline or subheadline, and former caption lines that are in neither become UI text."""
+    head, sub = _norm(headline), _norm(subheadline)
+    lines: list[LayoutLine] = []
+    for line in text.lines:
+        own = _norm(line.text)
+        if own and own in head:
+            role: LineRole = "headline"
+        elif own and sub and own in sub:
+            role = "subheadline"
+        elif line.role in {"headline", "subheadline"}:
+            role = "ui"
+        else:
+            role = line.role
+        lines.append(dataclasses.replace(line, role=role))
+    caption = "\n".join(part for part in (headline, subheadline) if part)
+    ui_text = [line.text for line in lines if line.role == "ui"]
+    return dataclasses.replace(
+        text, headline=headline, subheadline=subheadline, caption=caption, ui_text=ui_text, lines=lines, confidence=None
+    )
+
+
+async def _ai_reread(ai: AIService, image: Image.Image, language: str) -> tuple[str, str] | None:
+    """(headline, subheadline) from the AI, or None when it failed or found no caption. Never raises."""
+    try:
+        data = await asyncio.to_thread(_jpeg_for_ai, image)
+        answer = await ai.generate_json(image_text_request(ImagePart(data, "image/jpeg"), language=language))
+    except AIError as exc:  # quota, provider or network: keep the OCR text
+        logger.info("AI vision fallback skipped: %s", exc)
+        return None
+    except Exception as exc:  # a third-party failure must never fail the screenshot
+        logger.warning("AI vision fallback failed: %s", type(exc).__name__)
+        return None
+    headline = answer.get("headline")
+    subheadline = answer.get("subheadline")
+    if not isinstance(headline, str) or not headline.strip():
+        return None
+    return headline.strip(), subheadline.strip() if isinstance(subheadline, str) else ""
+
+
 async def _process(
-    item: _Item, load: asyncio.Task[Image.Image], engine: OCREngine, language: str, brand: str | None
+    item: _Item,
+    load: asyncio.Task[Image.Image],
+    engine: OCREngine,
+    language: str,
+    brand: str | None,
+    ai: AIService | None = None,
+    budget: _AiBudget | None = None,
 ) -> ScreenshotOutcome:
     try:
         image = await load
@@ -178,7 +272,16 @@ async def _process(
             error_code="OCR_FAILED",
             error_message="The text of this screenshot could not be read",
         )
-    return ScreenshotOutcome(item.index, item.source_url, item.upload_id, image.width, image.height, text)
+    source: Literal["ocr", "ai"] = "ocr"
+    if ai is not None and budget is not None and budget.left > 0 and _weak(text):
+        budget.left -= 1
+        reread = await _ai_reread(ai, image, language)
+        if reread is not None:
+            text = apply_ai_text(text, *reread)
+            source = "ai"
+    return ScreenshotOutcome(
+        item.index, item.source_url, item.upload_id, image.width, image.height, text, text_source=source
+    )
 
 
 def _brand(spec: StoredJobInput) -> str | None:
@@ -198,6 +301,8 @@ async def _run(ctx: JobContext, job_id: uuid.UUID, raw_input: dict[str, object])
     engine = await asyncio.to_thread(ctx.engine_for, spec.language)  # a real engine loads its models once
     brand = _brand(spec)
     items = await _items(ctx, spec)
+    ai = ctx.ai if ctx.ai is not None and ctx.ai.enabled else None
+    budget = _AiBudget(ctx.ai_vision_max)
     loads: deque[asyncio.Task[Image.Image]] = deque()
     started = 0
     outcomes: list[ScreenshotOutcome] = []
@@ -208,7 +313,8 @@ async def _run(ctx: JobContext, job_id: uuid.UUID, raw_input: dict[str, object])
                 loads.append(asyncio.create_task(items[started].load()))
                 started += 1
             load = loads.popleft()
-            outcomes.append(await _process(item, load, engine, spec.language, brand))
+            item_brand = item.brand if item.brand is not None else brand
+            outcomes.append(await _process(item, load, engine, spec.language, item_brand, ai, budget))
             del load  # the finished task holds the decoded image: let it go before the next one starts
             async with ctx.sessionmaker() as session:
                 await set_progress(session, job_id, len(outcomes))
@@ -220,6 +326,10 @@ async def _run(ctx: JobContext, job_id: uuid.UUID, raw_input: dict[str, object])
         first = outcomes[0].error_message if outcomes else "no screenshots"
         message = f"None of the {len(outcomes)} screenshots could be read. Screenshot 1: {first}"
         await _fail(ctx, job_id, "ALL_SCREENSHOTS_FAILED", message)
+        return
+
+    if isinstance(spec, StoredCompetitorJob):
+        await _finish_competitors(ctx, job_id, spec, items, outcomes, raw_input)
         return
 
     app_job = spec if isinstance(spec, StoredAppJob) else None
@@ -243,6 +353,48 @@ async def _run(ctx: JobContext, job_id: uuid.UUID, raw_input: dict[str, object])
             input_json=raw_input,
             store=app_job.store if app_job else None,
             country=country,
+        )
+
+
+async def _finish_competitors(
+    ctx: JobContext,
+    job_id: uuid.UUID,
+    spec: StoredCompetitorJob,
+    items: list[_Item],
+    outcomes: list[ScreenshotOutcome],
+    raw_input: dict[str, object],
+) -> None:
+    """Group the outcomes per app (each app's screenshots numbered 1..3 again) and save the competitor report."""
+    groups = [
+        CompetitorOutcomes(
+            rank=competitor.rank,
+            app=competitor.app,
+            outcomes=[
+                dataclasses.replace(outcome, index=item.local_index)
+                for item, outcome in zip(items, outcomes, strict=True)
+                if item.group == position
+            ],
+        )
+        for position, competitor in enumerate(spec.apps)
+    ]
+    report = await asyncio.to_thread(
+        build_competitor_report,
+        groups,
+        keyword=spec.keyword,
+        store=spec.store,
+        device=spec.device,
+        country=spec.country,
+        language=spec.language,
+        skipped=spec.skipped,
+    )
+    async with ctx.sessionmaker() as session:
+        await finish_job(
+            session,
+            job_id,
+            result_json=report.model_dump(mode="json", by_alias=True),
+            input_json=raw_input,
+            store=spec.store,
+            country=spec.country,
         )
 
 

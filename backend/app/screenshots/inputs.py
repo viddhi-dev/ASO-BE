@@ -29,10 +29,29 @@ class StoredAppJob(CamelModel):
     screenshot_urls: list[str]
 
 
-type StoredJobInput = StoredUploadJob | StoredAppJob
+class StoredCompetitorApp(CamelModel):
+    rank: int
+    app: AppSummary
+    screenshot_urls: list[str]
 
-STORED_JOB_INPUT: TypeAdapter[StoredUploadJob | StoredAppJob] = TypeAdapter(
-    Annotated[StoredUploadJob | StoredAppJob, Field(discriminator="source")]
+
+class StoredCompetitorJob(CamelModel):
+    """Competitor screenshot text (plan section 22.6): the apps and their first screenshots, chosen by the API."""
+
+    source: Literal["competitors"]
+    keyword: str
+    store: StoreName
+    country: str
+    device: Device
+    language: str
+    apps: list[StoredCompetitorApp]
+    skipped: int
+
+
+type StoredJobInput = StoredUploadJob | StoredAppJob | StoredCompetitorJob
+
+STORED_JOB_INPUT: TypeAdapter[StoredUploadJob | StoredAppJob | StoredCompetitorJob] = TypeAdapter(
+    Annotated[StoredUploadJob | StoredAppJob | StoredCompetitorJob, Field(discriminator="source")]
 )
 
 

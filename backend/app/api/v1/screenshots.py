@@ -7,12 +7,14 @@ from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Request, status
+from pydantic import TypeAdapter
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
 from app.api.v1.apps import app_not_found, store_unavailable
 from app.api.v1.deps import get_app_service, get_job_queue, get_object_storage
+from app.audit.competitor_screenshots import competitor_job_input
 from app.core.config import get_settings
 from app.core.errors import AppError, validation_error
 from app.core.rate_limit import HOUR_SECONDS, RATE_LIMITED_RESPONSE, rate_limit
@@ -27,7 +29,10 @@ from app.schemas.apps import AppSummary
 from app.schemas.keyword_density import LanguageOption
 from app.schemas.screenshots import (
     MAX_SCREENSHOTS_PER_JOB,
+    AnyScreenshotReport,
     AppJobRequest,
+    CompetitorJobRequest,
+    CompetitorScreenshotReport,
     JobError,
     JobProgress,
     ScreenshotConfigResponse,
@@ -41,6 +46,7 @@ from app.schemas.screenshots import (
 )
 from app.screenshots.inputs import StoredAppJob
 from app.screenshots.repository import (
+    JOB_TYPE_COMPETITOR_SCREENSHOTS,
     add_screenshot,
     create_job,
     fail_job,
@@ -62,6 +68,11 @@ jobs_rate_limit = rate_limit(
     "screenshot-jobs", lambda: get_settings().rate_limit_ocr_jobs_per_hour, window_seconds=HOUR_SECONDS
 )
 job_status_rate_limit = rate_limit("screenshot-job-status", lambda: get_settings().rate_limit_job_status_per_min)
+competitor_jobs_rate_limit = rate_limit(
+    "screenshot-competitor-jobs",
+    lambda: get_settings().rate_limit_competitor_jobs_per_hour,
+    window_seconds=HOUR_SECONDS,
+)
 
 UPLOAD_FIELD = "file"
 # The form may carry one file; a few extra parts are tolerated only so the check below can name the problem.
@@ -294,11 +305,66 @@ async def start_screenshot_job(
     return ScreenshotJobCreatedResponse(job_id=job.id, status="queued", total=total)
 
 
+@router.post(
+    "/competitor-jobs",
+    summary="Start an OCR job on the first 3 screenshots of the top 5 apps for a keyword",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(competitor_jobs_rate_limit)],
+    responses={
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": "NO_COMPETITORS: no top app has screenshots"},
+        status.HTTP_502_BAD_GATEWAY: {"description": "STORE_UNAVAILABLE"},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"description": "QUEUE_BUSY or QUEUE_UNAVAILABLE"},
+        **RATE_LIMITED_RESPONSE,
+    },
+)
+async def start_competitor_job(
+    body: CompetitorJobRequest,
+    session: JobSession,
+    service: Annotated[AppService, Depends(get_app_service)],
+    queue: Annotated[JobQueue, Depends(get_job_queue)],
+) -> ScreenshotJobCreatedResponse:
+    await _check_queue_room(queue)
+    try:
+        chosen = await competitor_job_input(
+            service,
+            store=body.store,
+            keyword=body.keyword,
+            country=body.country,
+            language=body.language,
+            device=body.device,
+            exclude_app_id=body.exclude_app_id,
+        )
+    except StoreUnavailableError as exc:
+        raise store_unavailable(body.store) from exc
+    if chosen.total == 0:
+        raise AppError(
+            "NO_COMPETITORS",
+            f'No top {STORE_LABELS[body.store]} app for "{body.keyword}" in {body.country.upper()} has '
+            f"{body.device} screenshots. Try another keyword or country.",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+    job = await create_job(
+        session,
+        input_json=chosen.stored.model_dump(mode="json", by_alias=True),
+        total=chosen.total,
+        job_type=JOB_TYPE_COMPETITOR_SCREENSHOTS,
+    )
+    try:
+        await queue.enqueue_screenshot_job(str(job.id))
+    except (RedisError, OSError) as exc:
+        await fail_job(session, job.id, code="QUEUE_UNAVAILABLE", message="The job could not be queued")
+        raise _queue_unavailable() from exc
+    return ScreenshotJobCreatedResponse(job_id=job.id, status="queued", total=chosen.total)
+
+
+REPORT_ADAPTER: TypeAdapter[ScreenshotReport | CompetitorScreenshotReport] = TypeAdapter(AnyScreenshotReport)
+
+
 async def _job_response(session: AsyncSession, job: Job) -> ScreenshotJobResponse:
     result = None
     if job.status == "done" and job.report_id is not None:
         report = await get_report(session, job.report_id)
-        result = ScreenshotReport.model_validate(report.result_json) if report else None
+        result = REPORT_ADAPTER.validate_python(report.result_json) if report else None
     status_value = job.status
     error = JobError(code=job.error_code, message=job.error_message or "") if job.error_code else None
     if status_value in {"queued", "running"} and as_utc(job.created_at) < utc_now() - STALE_JOB_AFTER:

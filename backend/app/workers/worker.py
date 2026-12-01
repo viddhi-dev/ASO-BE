@@ -12,7 +12,9 @@ from typing import Any, ClassVar
 
 from arq import cron, func
 from arq.connections import RedisSettings
+from redis.asyncio import Redis
 
+from app.ai.service import AIService, create_ai_provider
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import create_engine, create_sessionmaker
@@ -57,18 +59,31 @@ async def startup(ctx: dict[str, Any]) -> None:
     download_client = create_download_client()
     ctx["db_engine"] = engine
     ctx["download_client"] = download_client
+    # arq's own Redis connection carries the AI cache and the daily AI budget (shared with the API). Outside arq
+    # (tests) a lazy client of our own stands in; it connects only on first use.
+    redis = ctx.get("redis")
+    if redis is None:
+        redis = ctx["ai_redis"] = Redis.from_url(settings.redis_url)
+    ai_service = AIService(create_ai_provider(settings), redis, max_calls_per_day=settings.ai_max_calls_per_day)
+    ctx["ai_service"] = ai_service
     ctx["job_context"] = JobContext(
         sessionmaker=create_sessionmaker(engine),
         storage=S3ObjectStorage(create_s3_client(settings), settings.s3_bucket),
         downloader=StoreImageDownloader(download_client),
         engine_for=lambda language: get_ocr_engine(settings.ocr_engine, language),
+        ai=ai_service,
+        ai_vision_max=settings.ai_vision_max_per_job,
     )
-    logger.info("Worker started (env=%s, ocr=%s)", settings.app_env, settings.ocr_engine)
+    logger.info("Worker started (env=%s, ocr=%s, ai=%s)", settings.app_env, settings.ocr_engine, ai_service.enabled)
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
     if "download_client" in ctx:
         await ctx["download_client"].aclose()
+    if "ai_service" in ctx:
+        await ctx["ai_service"].aclose()
+    if "ai_redis" in ctx:
+        await ctx["ai_redis"].aclose()
     if "db_engine" in ctx:
         await ctx["db_engine"].dispose()
     logger.info("Worker stopped")

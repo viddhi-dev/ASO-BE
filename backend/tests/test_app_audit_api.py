@@ -142,7 +142,7 @@ def test_analyze_fields_mode_returns_score(tool_client: TestClient) -> None:
 
     assert response.status_code == 200
     body = response.json()
-    assert body["score"]["version"] == "1"
+    assert body["score"]["version"] == "2"
     assert body["wasteCheck"]["issues"][0]["code"] == "KEYWORD_IN_NAME"
 
 

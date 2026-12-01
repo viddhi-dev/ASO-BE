@@ -84,6 +84,19 @@ class FakeKeyValueRedis(FakeRedis):
             self.expiry[key] = ex
         return True
 
+    async def incr(self, key: str) -> int:
+        """Counter outside a pipeline (the AI daily budget)."""
+        if self.down:
+            raise RedisConnectionError("Error connecting to redis-test:6390")
+        self.counts[key] = self.counts.get(key, 0) + 1
+        return self.counts[key]
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        if self.down:
+            raise RedisConnectionError("Error connecting to redis-test:6390")
+        self.ttls[key] = seconds
+        return True
+
 
 class MemoryStorage:
     """ObjectStorage in memory. `modified` holds each key's LastModified (aware UTC)."""

@@ -77,6 +77,7 @@ async def audit_app(
         store=details.store,
         fields=fields,
         target_keywords=body.target_keywords,
+        screenshot_captions=body.screenshot_captions,
     )
     return AppAuditResponse.model_validate(
         {
