@@ -7,6 +7,7 @@ Free public ASO tools: an **ASO Keyword Density Checker**, an **App Screenshot T
 - Full spec and roadmap: [docs/implementation-plan.md](docs/implementation-plan.md)
 - Step-by-step setup guide (Windows, written for frontend developers): [docs/setup-guide.md](docs/setup-guide.md)
 - Coding standards (naming, structure, tests, Git, security): [docs/coding-standards.md](docs/coding-standards.md)
+- Going online (settings, checks, Search Console, Analytics, texts for the directories): [docs/launch-kit.md](docs/launch-kit.md)
 
 ## Status
 
@@ -19,7 +20,9 @@ Free public ASO tools: an **ASO Keyword Density Checker**, an **App Screenshot T
 | Screenshot Device Frame Generator (`/tools/screenshot-device-frame-generator`) | **Phase 7 built.** Runs only in the browser, like the Resizer.<br>• Drop up to 10 app screens: each gets its device (phone, tablet, foldable or laptop) and the store sizes for it.<br>• Six ready looks. Frame, color, position, tilt, shadow and background can all be changed.<br>• Your own frame PNG: the tool finds the screen.<br>• Exact store sizes, or a transparent PNG or WebP for websites.<br>• Notes where a store does not like a frame. |
 | Screenshot Background Generator (`/tools/screenshot-background-generator`) | **Phase 8 built.** Runs only in the browser, like the Resizer.<br>• Drop up to 10 app screens and get finished store pictures at once, with a background in the colors of the app.<br>• 24 ready backgrounds, or your own colors, gradient, pattern or picture. One background can run on through the whole set.<br>• A headline and a subheadline per screenshot, in five fonts or your own, with checks for length, contrast and the words the stores refuse.<br>• The 1024×500 feature graphic for Google Play, and pictures for websites. |
 
-Phases (plan section 10): Phases 0–8 are done (Phase 8 on 2026-12-29). Next is **Phase 9**, the SEO launch (page content, schema, blogs, analytics, lead form, directories). Phase 10 adds Japanese, Korean and Chinese, and AI caption suggestions.
+**The pages around the tools (Phase 9):** a guide below every tool, a blog with four articles based on our own measurements (`/blog`), an expert audit form (`/expert-audit`), a privacy page (`/privacy`), structured data, a share picture for every page, and Google Analytics that asks first (off until an ID is set).
+
+Phases (plan section 10): Phases 0–8 are done. In **Phase 9**, the SEO launch, everything that can be built is done (2026-12-29). Going online needs the owner: a domain, a server and the accounts, see [the launch kit](docs/launch-kit.md). Phase 10 adds Japanese, Korean and Chinese, and AI caption suggestions.
 
 AI features stay hidden until `GEMINI_API_KEY` is set in `.env` (see [the setup guide](docs/setup-guide.md#ai-features-gemini-key)).
 
@@ -139,7 +142,7 @@ See [Low memory in the setup guide](docs/setup-guide.md#low-memory-docker-slows-
 ```
 backend/              FastAPI app, arq OCR worker, Alembic migrations, pytest tests, OCR benchmark
 frontend/             Next.js App Router app: the separate ASO-FE repo, cloned here (ignored by this repo)
-docs/                 Implementation plan, setup guide, coding standards, architecture and user guide
+docs/                 Implementation plan, setup guide, coding standards, architecture, user guide and launch kit
 docker-compose.yml    Local stack (project name: aso-toolkit)
 .env.example          Every environment variable, with DEV-ONLY defaults
 .github/workflows/    CI: backend lint + tests, compose config check; OCR worker tests (ocr.yml). Frontend CI lives in ASO-FE

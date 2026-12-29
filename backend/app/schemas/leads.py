@@ -19,14 +19,23 @@ MAX_UTM_VALUE_CHARS = 200
 EMAIL_PATTERN = re.compile(r"^[^@\s<>]{1,64}@[^@\s<>]+\.[^@\s<>.]{2,}$")
 
 type LeadPurpose = Literal["export_csv", "export_pdf", "share", "expert_audit"]
-type LeadTool = Literal["keyword-density", "screenshot-text"]
+# The tool the visitor used. The site also asks for an audit on pages without a tool: "website" (section 24.7).
+type LeadSource = Literal[
+    "keyword-density",
+    "screenshot-text",
+    "screenshot-resizer",
+    "screenshot-compressor",
+    "device-frames",
+    "backgrounds",
+    "website",
+]
 
 
 class LeadRequest(StrictCamelModel):
     email: str = Field(max_length=MAX_EMAIL_CHARS)
     consent_marketing: bool = False
     purpose: LeadPurpose
-    tool: LeadTool
+    tool: LeadSource
     app_url: str | None = Field(default=None, max_length=MAX_APP_URL_CHARS)
     message: str | None = Field(default=None, max_length=MAX_MESSAGE_CHARS)
     utm: dict[str, str] | None = Field(default=None, max_length=MAX_UTM_KEYS)

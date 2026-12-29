@@ -47,8 +47,22 @@ async def test_lead_is_saved_with_a_normalized_email(
 
 
 @pytest.mark.parametrize(
+    "source",
+    ["screenshot-text", "screenshot-resizer", "screenshot-compressor", "device-frames", "backgrounds", "website"],
+)
+async def test_an_audit_can_be_asked_for_on_every_page(
+    tool_client: TestClient, db_sessionmaker: async_sessionmaker[AsyncSession], source: str
+) -> None:
+    body = {**LEAD, "purpose": "expert_audit", "tool": source, "message": "Which keyword is best?"}
+    assert tool_client.post(LEADS, json=body).status_code == 201
+    [lead] = await _all(db_sessionmaker, Lead)
+    assert (lead.tool, lead.purpose, lead.message) == (source, "expert_audit", "Which keyword is best?")
+
+
+@pytest.mark.parametrize(
     ("change", "error_type"),
     [
+        ({"tool": "home"}, "literal_error"),
         ({"email": "not-an-email"}, "email_invalid"),
         ({"email": "a@b"}, "email_invalid"),
         ({"email": "<x>@evil.com"}, "email_invalid"),

@@ -15,6 +15,9 @@ os.environ.update(
         "CORS_ORIGINS": "http://localhost:3100",
         # The worker container defaults to the real engine; tests use the deterministic one unless they ask.
         "OCR_ENGINE": "fake",
+        # A key in .env would switch AI on, and the tests would send their texts to Google.
+        "AI_PROVIDER": "gemini",
+        "GEMINI_API_KEY": "",
     }
 )
 
