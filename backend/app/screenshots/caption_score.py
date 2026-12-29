@@ -1,7 +1,7 @@
 """Caption Score per screenshot (plan section 22.4): has a caption, short headline, readable size, keyword in it.
 
 Pure: works on one screenshot's result. Benefit-first wording needs language understanding and waits for the AI
-caption suggestions (Phase 6).
+caption suggestions (Phase 10).
 """
 
 from collections.abc import Sequence

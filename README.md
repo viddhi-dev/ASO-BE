@@ -1,6 +1,6 @@
 # ASO Toolkit
 
-Free public ASO tools: an **ASO Keyword Density Checker** and an **App Screenshot Text Extractor (AI OCR)**. Paste an app link (or search by app name) and get a keyword audit of the store metadata and screenshot text, compared with top competitors. The stack is a Next.js (App Router) frontend, a FastAPI backend with an arq worker, PostgreSQL, Redis and MinIO (local S3), all run locally with Docker Compose.
+Free public ASO tools: an **ASO Keyword Density Checker**, an **App Screenshot Text Extractor (AI OCR)**, a **Screenshot Resizer**, a **Screenshot Compressor**, a **Screenshot Device Frame Generator** and a **Screenshot Background Generator**. Paste an app link (or search by app name) and get a keyword audit of the store metadata and screenshot text, compared with top competitors. The stack is a Next.js (App Router) frontend, a FastAPI backend with an arq worker, PostgreSQL, Redis and MinIO (local S3), all run locally with Docker Compose.
 
 > The `docs/` folder is kept on the team's machines only and is not pushed to GitHub, so the links below work only in a local copy.
 
@@ -12,18 +12,19 @@ Free public ASO tools: an **ASO Keyword Density Checker** and an **App Screensho
 
 | Tool | Status |
 |---|---|
-| ASO Keyword Density Checker (`/tools/aso-keyword-density-checker`) | **Phase 1 built: Fields and Paste modes.** Play Store and App Store fields with live character counters and store limits, 1/2/3-word density tables (stop words removed, sorting, filter), click-to-highlight, keyword stuffing and target under-use warnings, 12 languages. The **App search** tab is visible but disabled ("Coming soon", Phase 3). |
-| App Screenshot Text Extractor (`/tools/app-screenshot-text-extractor`) | **Phase 2 built: Find app and Upload.** Find an app by name or store link (App Store or Google Play, any country, iPhone / iPad / Android phone) and read its store screenshots, or upload up to 10 images. An OCR worker (RapidOCR) splits each screenshot into headline, subheadline and UI text with confidence, then shows caption keyword tables (the Phase 1 engine), a target keyword check per screenshot and warnings. 12 languages. |
+| ASO Keyword Density Checker (`/tools/aso-keyword-density-checker`) | **Phases 1, 3 and 4 built.** Three input modes:<br>• **App search:** name or store link, App Store or Google Play, any country.<br>• **Fields:** separate boxes with live character counters.<br>• **Paste.**<br>Results:<br>• ASO Text Score 0–100 with a fix list, placement matrix and App Store waste check.<br>• Competitor compare (top 5 apps, keyword gaps).<br>• **Keyword Coverage Map:** listing fields plus each screenshot.<br>• AI rewrite (Gemini, shown when a key is set).<br>• 1/2/3-word density tables, highlights and warnings.<br>• CSV/PDF export and share links.<br>12 languages. |
+| App Screenshot Text Extractor (`/tools/app-screenshot-text-extractor`) | **Phases 2 and 4 built.** Find an app by name or store link and read its store screenshots, or upload up to 10 images.<br>• An OCR worker (RapidOCR) splits each screenshot into headline, subheadline and UI text, with confidence. AI re-reads captions that OCR reads poorly.<br>• Caption score per screenshot.<br>• Caption keyword tables and a target keyword check per screenshot.<br>• Top 5 competitors' screenshot text.<br>• CSV/PDF export and share links.<br>12 languages. |
+| Screenshot Resizer (`/tools/screenshot-resizer`) | **Phase 5 built.** Runs only in the browser: no upload, no login, nothing saved.<br>• Drop up to 30 screenshots and get files for both stores at once.<br>• Every App Store and Google Play size, and custom sizes.<br>• Fit (edge color, blurred or one color), crop with drag, or stretch.<br>• 24-bit PNG without transparency, or JPEG. Every file is checked against the store rules.<br>• ZIP with a folder per store and device. |
+| Screenshot Compressor (`/tools/screenshot-compressor`) | **Phase 6 built.** Runs only in the browser, like the Resizer.<br>• Automatic: the smallest file that still looks the same, as a PNG without quality loss or a JPEG with full color detail.<br>• Target size (8 MB, 2 MB, 500 kB or your own), and WebP or 8-bit PNG for websites.<br>• Before / after slider with zoom, and the likeness in plain words.<br>• Up to 60 screenshots. Takes the finished files of the Resizer with their folders. |
+| Screenshot Device Frame Generator (`/tools/screenshot-device-frame-generator`) | **Phase 7 built.** Runs only in the browser, like the Resizer.<br>• Drop up to 10 app screens: each gets its device (phone, tablet, foldable or laptop) and the store sizes for it.<br>• Six ready looks. Frame, color, position, tilt, shadow and background can all be changed.<br>• Your own frame PNG: the tool finds the screen.<br>• Exact store sizes, or a transparent PNG or WebP for websites.<br>• Notes where a store does not like a frame. |
+| Screenshot Background Generator (`/tools/screenshot-background-generator`) | **Phase 8 built.** Runs only in the browser, like the Resizer.<br>• Drop up to 10 app screens and get finished store pictures at once, with a background in the colors of the app.<br>• 24 ready backgrounds, or your own colors, gradient, pattern or picture. One background can run on through the whole set.<br>• A headline and a subheadline per screenshot, in five fonts or your own, with checks for length, contrast and the words the stores refuse.<br>• The 1024×500 feature graphic for Google Play, and pictures for websites. |
 
-Phases (plan section 10): Phase 2 = Tool 2 MVP (done), Phase 3 = Tool 1 app audit + score, Phase 4 = coverage map + AI.
+Phases (plan section 10): Phases 0–8 are done (Phase 8 on 2026-12-29). Next is **Phase 9**, the SEO launch (page content, schema, blogs, analytics, lead form, directories). Phase 10 adds Japanese, Korean and Chinese, and AI caption suggestions.
 
-Next steps:
-- **Phase 3 (Tool 1 app audit + score):** app search and app link in Tool 1 (reusing the Phase 2 store fetchers), country, placement matrix, App Store waste check, ASO Text Score, competitor compare.
-- **Phase 4 (coverage map + AI):** keyword coverage map, caption score, competitor screenshot text, AI vision fallback for low-confidence screenshots, AI rewrite, PDF/CSV export, Japanese/Korean/Chinese.
-- **Phase 5 (SEO launch):** page content, schema, blogs, analytics, lead form.
+AI features stay hidden until `GEMINI_API_KEY` is set in `.env` (see [the setup guide](docs/setup-guide.md#ai-features-gemini-key)).
 
 How to try them: [Tool 1, setup guide section 7](docs/setup-guide.md#7-keyword-density-tool-tool-1) and
-[Tool 2, setup guide section 8](docs/setup-guide.md#8-screenshot-text-extractor-tool-2).
+[Tool 2, setup guide section 8](docs/setup-guide.md#8-screenshot-text-extractor-tool-2). The four screenshot tools (Resizer, Compressor, Device Frame Generator and Background Generator) need only `pnpm dev`, not the backend.
 
 ## Prerequisites
 
@@ -91,6 +92,11 @@ See [Troubleshooting in the setup guide](docs/setup-guide.md#10-troubleshooting)
 | Frontend (Next.js) | http://localhost:3100 |
 | Keyword density tool | http://localhost:3100/tools/aso-keyword-density-checker |
 | Screenshot text extractor | http://localhost:3100/tools/app-screenshot-text-extractor |
+| Screenshot resizer | http://localhost:3100/tools/screenshot-resizer |
+| Screenshot compressor | http://localhost:3100/tools/screenshot-compressor |
+| Device frame generator | http://localhost:3100/tools/screenshot-device-frame-generator |
+| Background generator | http://localhost:3100/tools/screenshot-background-generator |
+| Shared report | http://localhost:3100/tools/r/{shareId} (made with **Share link**; not indexed) |
 | API | http://localhost:8100 (use `127.0.0.1` in scripts: `localhost` adds a delay per connection on Windows) |
 | API docs (Swagger) | http://localhost:8100/api/docs |
 | Health (liveness) | http://localhost:8100/api/v1/health |
