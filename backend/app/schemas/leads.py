@@ -27,6 +27,8 @@ type LeadSource = Literal[
     "screenshot-compressor",
     "device-frames",
     "backgrounds",
+    "localization",
+    "sequence",
     "website",
 ]
 

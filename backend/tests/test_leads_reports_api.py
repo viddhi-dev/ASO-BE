@@ -48,7 +48,16 @@ async def test_lead_is_saved_with_a_normalized_email(
 
 @pytest.mark.parametrize(
     "source",
-    ["screenshot-text", "screenshot-resizer", "screenshot-compressor", "device-frames", "backgrounds", "website"],
+    [
+        "screenshot-text",
+        "screenshot-resizer",
+        "screenshot-compressor",
+        "device-frames",
+        "backgrounds",
+        "localization",
+        "sequence",
+        "website",
+    ],
 )
 async def test_an_audit_can_be_asked_for_on_every_page(
     tool_client: TestClient, db_sessionmaker: async_sessionmaker[AsyncSession], source: str
